@@ -1,0 +1,15 @@
+[package]
+name = "typelords-input"
+version = "0.1.0"
+edition = "2021"
+description = "TypeLords global input classification Tauri plugin. Classifies keystrokes into InputAction categories (normal/bad/complete) without transmitting raw key names across the IPC boundary."
+license = "MIT"
+repository = "TBD"
+
+[lib]
+name = "typelords_input"
+
+[dependencies]
+tauri = "2"
+rdev = "0.5"
+serde = { version = "1", features = ["derive"] }
