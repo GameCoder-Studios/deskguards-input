@@ -1,0 +1,131 @@
+# typelords-input
+
+Tauri v2 plugin that provides **global keyboard and mouse input** for TypeLords. Classifies every keystroke into an action category before emitting it to the frontend — raw key names never cross the IPC boundary.
+
+Used as a submodule and local path dependency of the main [typerpg](http://192.168.100.19/typergp/typerpg) repository.
+
+---
+
+## What it does
+
+- Installs a low-level OS input hook via [`rdev`](https://crates.io/crates/rdev) in a background thread.
+- Classifies each key press into one of three action categories.
+- Throttles mouse-move events before emitting them to avoid flooding the IPC bus.
+- Supports a Ctrl+Alt+Plus/Minus zoom gesture for scaling the overlay.
+
+---
+
+## Emitted Tauri events
+
+| Event | Payload | When |
+|-------|---------|------|
+| `input-action` | `{ action: "normal" \| "bad" \| "complete" }` | Any key press (classified) |
+| `global-mousemove` | `{ x: f64, y: f64 }` | Mouse movement (physical pixels, throttled) |
+| `scale-change` | `i32` (+1 or -1) | Ctrl+Alt+Plus or Ctrl+Alt+Minus |
+
+### Action categories
+
+| Category | Trigger | Game effect |
+|----------|---------|-------------|
+| `normal` | Regular alphanumeric keys | Standard attack |
+| `bad` | Backspace, Delete, arrow keys, mouse clicks | Penalises momentum |
+| `complete` | Enter, numpad Enter, `.`, `;` | Triggers super attack |
+
+---
+
+## Integration
+
+Add as a local path dependency in your Tauri app's `Cargo.toml`:
+
+```toml
+[dependencies]
+typelords-input = { path = "../typelords-input" }
+```
+
+Initialise in `lib.rs` before calling `run()`:
+
+```rust
+use typelords_input::{init, InputGuardConfig};
+
+tauri::Builder::default()
+    .plugin(init(InputGuardConfig::default()))
+    // ...
+    .run(tauri::generate_context!())
+    .expect("error while running tauri application");
+```
+
+---
+
+## Configuration
+
+`InputGuardConfig` controls classification rules and rate limiting. All fields have sensible defaults.
+
+```rust
+pub struct InputGuardConfig {
+    /// Keys that emit "bad". Default: Backspace, Delete, arrow keys.
+    pub bad_keys: HashSet<String>,
+
+    /// Keys that emit "complete". Default: Return, KpReturn, Dot, SemiColon.
+    pub complete_keys: HashSet<String>,
+
+    /// Maximum key events accepted per second (rate limiter). Default: 15.
+    pub max_keys_per_second: u32,
+
+    /// Minimum milliseconds between global-mousemove emissions. Default: 8.
+    pub mousemove_throttle_ms: u64,
+}
+```
+
+Use `InputGuardConfig::default()` for the standard game configuration, or construct it manually to override specific fields.
+
+---
+
+## Source layout
+
+```
+src/
+├── lib.rs          # Public API: re-exports InputGuardConfig and init()
+├── config.rs       # InputGuardConfig struct and Default implementation
+├── classifier.rs   # Key classification logic (Classified enum, classify fn)
+└── plugin.rs       # Tauri plugin: spawns rdev listener thread, emits events
+```
+
+### classifier.rs
+
+`classify(key, name, config, ctrl_held, alt_held) -> Classified`
+
+Returns one of:
+- `Classified::InputAction("normal" | "bad" | "complete")`
+- `Classified::ScaleChange(+1 | -1)` — Ctrl+Alt+Plus/Minus takes priority
+- `Classified::None` — modifier-only key press, consumed silently
+
+Key names are normalised: `ControlLeft`/`ControlRight` → `"Control"`, `Alt`/`AltGr` → `"Alt"`.
+
+### plugin.rs
+
+- Spawns a background thread that runs `rdev::listen()` for the process lifetime.
+- Key-repeat suppression via a `HashSet` of currently-held keys (KeyDown/KeyUp tracking).
+- Sliding-window rate limiter: counts events in the current second; drops excess above `max_keys_per_second`.
+- Mouse clicks (`ButtonPress`) classify as `"bad"`.
+
+---
+
+## Building standalone
+
+```bash
+cargo build
+```
+
+```bash
+cargo test
+```
+
+The plugin has no binary target — it is a library crate consumed by the Tauri host application.
+
+---
+
+## Notes
+
+- `rdev` on Windows requires no special permissions but may trigger antivirus warnings due to the global keyboard hook. This is expected behaviour for any overlay input capture.
+- The plugin thread runs for the entire process lifetime; there is no unregister/teardown API.
+- Mouse coordinates are **physical pixels** (rdev reports at the hardware level). The consumer must divide by `window.devicePixelRatio` when mapping to CSS layout coordinates.
