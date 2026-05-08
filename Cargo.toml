@@ -11,5 +11,5 @@ name = "typelords_input"
 
 [dependencies]
 tauri = "2"
-rdev = "0.5"
+rdev = { git = "https://github.com/luisoncpp/rdev-deadkeys-fix.git", branch = "main" }
 serde = { version = "1", features = ["derive"] }
