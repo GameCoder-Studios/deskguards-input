@@ -80,6 +80,15 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
                     _ => {}
                 }
 
+                // Suppress dead-key-combo presses: when AltGr is held and the keypress has
+                // produced no character yet (name == None), the OS is buffering a dead key.
+                // Emit nothing now; the resolved character fires on the subsequent keypress.
+                if alt && event.name.is_none() {
+                    // TODO(debug-log): remove after the dead-key fix is confirmed.
+                    eprintln!("[typelords-input] dead-key combo buffered by OS — suppressing press");
+                    return;
+                }
+
                 let name = classifier::key_name(&key);
 
                 // Key-repeat suppression: HashSet::insert returns false if already present.
