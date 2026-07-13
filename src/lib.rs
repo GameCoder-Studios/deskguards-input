@@ -1,5 +1,6 @@
 mod classifier;
 mod plugin;
+mod rate_limiter;
 
 pub mod config;
 

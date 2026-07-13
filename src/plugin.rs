@@ -10,7 +10,7 @@ use tauri::{
     AppHandle, Emitter, Runtime,
 };
 
-use crate::{classifier, config::InputGuardConfig};
+use crate::{classifier, config::InputGuardConfig, rate_limiter::SlidingWindowRateLimiter};
 
 // ── Tauri event payloads ──────────────────────────────────────────────────────
 
@@ -56,9 +56,7 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
     let mut ctrl = false;
     let mut alt = false;
 
-    // Sliding-window rate limiter: count events in the current 1-second window.
-    let mut window_start = Instant::now();
-    let mut window_count: u32 = 0;
+    let mut rate_limiter = SlidingWindowRateLimiter::new(config.max_keys_per_second);
 
     // Mouse throttle: Option so the first event always fires.
     let mut last_mouse: Option<Instant> = None;
@@ -98,16 +96,9 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
 
                 match classifier::classify(&key, &name, &config, ctrl, alt) {
                     classifier::Classified::InputAction(action) => {
-                        // Sliding-window rate limit — reset counter each second.
-                        let now = Instant::now();
-                        if now.duration_since(window_start) >= Duration::from_secs(1) {
-                            window_start = now;
-                            window_count = 0;
-                        }
-                        if window_count >= config.max_keys_per_second {
+                        if !rate_limiter.allow(Instant::now()) {
                             return;
                         }
-                        window_count += 1;
 
                         let _ = app.emit(
                             "input-action",
