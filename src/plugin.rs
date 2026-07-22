@@ -148,6 +148,15 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
             // ── Mouse button ─────────────────────────────────────────────────
             EventType::ButtonPress(_) => {
                 // Mouse clicks always resolve to "bad"; the button name is discarded.
+                // Gated through the same rate limiter as key presses — otherwise
+                // clicks are a free, uncapped input-action source.
+                if !rate_limiter.allow(Instant::now()) {
+                    // TODO(debug-log): remove once the mouse-click rate-limit bypass fix
+                    // is confirmed live — a drop here proves clicks are now actually capped.
+                    eprintln!("[typelords-input] mouse click dropped by rate limiter");
+                    return;
+                }
+
                 let _ = app.emit(
                     "input-action",
                     InputActionPayload { action: "bad".to_owned(), timestamp_ms: wall_clock_now_ms() },
