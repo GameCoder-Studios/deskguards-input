@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use rdev::{listen, Event, EventType, Key};
@@ -10,13 +10,29 @@ use tauri::{
     AppHandle, Emitter, Runtime,
 };
 
-use crate::{classifier, config::InputGuardConfig};
+use crate::{classifier, config::InputGuardConfig, rate_limiter::SlidingWindowRateLimiter};
 
 // ── Tauri event payloads ──────────────────────────────────────────────────────
 
 #[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 struct InputActionPayload {
     action: String,
+    /// Wall-clock ms (Unix epoch) captured when the rate limiter admitted this
+    /// keystroke — NOT when the consumer happens to process the IPC event. A
+    /// consumer that timestamps its own event log should stamp from this value
+    /// instead of its own clock, since IPC delivery can lag and bunch up admits
+    /// that were really evenly spaced.
+    timestamp_ms: u64,
+}
+
+/// Wall-clock milliseconds since the Unix epoch — comparable to JS `Date.now()`
+/// on the same machine, unlike `Instant` (monotonic-only, no epoch meaning).
+fn wall_clock_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 #[derive(Serialize, Clone)]
@@ -33,7 +49,8 @@ struct MouseMovePayload {
 /// emits Tauri events. The thread runs for the lifetime of the process.
 ///
 /// # Emitted Tauri events
-/// - `input-action`      `{ action: "normal" | "bad" | "complete" }`
+/// - `input-action`      `{ action: "normal" | "bad" | "complete", timestampMs: u64 }` — `timestampMs` is the
+///   wall-clock admit time (Unix epoch ms), not IPC-delivery time
 /// - `global-mousemove`  `{ x: f64, y: f64 }` — throttled
 /// - `scale-change`      `i32` (+1 or -1) — Ctrl+Alt+±
 pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
@@ -56,9 +73,7 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
     let mut ctrl = false;
     let mut alt = false;
 
-    // Sliding-window rate limiter: count events in the current 1-second window.
-    let mut window_start = Instant::now();
-    let mut window_count: u32 = 0;
+    let mut rate_limiter = SlidingWindowRateLimiter::new(config.max_keys_per_second);
 
     // Mouse throttle: Option so the first event always fires.
     let mut last_mouse: Option<Instant> = None;
@@ -98,20 +113,14 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
 
                 match classifier::classify(&key, &name, &config, ctrl, alt) {
                     classifier::Classified::InputAction(action) => {
-                        // Sliding-window rate limit — reset counter each second.
-                        let now = Instant::now();
-                        if now.duration_since(window_start) >= Duration::from_secs(1) {
-                            window_start = now;
-                            window_count = 0;
-                        }
-                        if window_count >= config.max_keys_per_second {
+                        if !rate_limiter.allow(Instant::now()) {
                             return;
                         }
-                        window_count += 1;
 
+                        let timestamp_ms = wall_clock_now_ms();
                         let _ = app.emit(
                             "input-action",
-                            InputActionPayload { action: action.to_owned() },
+                            InputActionPayload { action: action.to_owned(), timestamp_ms },
                         );
                     }
                     classifier::Classified::ScaleChange(delta) => {
@@ -135,9 +144,15 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
             // ── Mouse button ─────────────────────────────────────────────────
             EventType::ButtonPress(_) => {
                 // Mouse clicks always resolve to "bad"; the button name is discarded.
+                // Gated through the same rate limiter as key presses — otherwise
+                // clicks are a free, uncapped input-action source.
+                if !rate_limiter.allow(Instant::now()) {
+                    return;
+                }
+
                 let _ = app.emit(
                     "input-action",
-                    InputActionPayload { action: "bad".to_owned() },
+                    InputActionPayload { action: "bad".to_owned(), timestamp_ms: wall_clock_now_ms() },
                 );
             }
 
