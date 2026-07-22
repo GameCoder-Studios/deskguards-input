@@ -7,19 +7,20 @@ use std::{collections::VecDeque, time::{Duration, Instant}};
 /// implementation tracks per-event timestamps so it can't be gamed that way.
 pub struct SlidingWindowRateLimiter {
     max_per_second: u32,
-    window: Duration,
     timestamps: VecDeque<Instant>,
 }
 
 impl SlidingWindowRateLimiter {
+    const WINDOW: Duration = Duration::from_secs(1);
+
     pub fn new(max_per_second: u32) -> Self {
-        Self { max_per_second, window: Duration::from_secs(1), timestamps: VecDeque::new() }
+        Self { max_per_second, timestamps: VecDeque::new() }
     }
 
     /// Returns true and records `now` if under the cap for the trailing window; false (dropped) otherwise.
     pub fn allow(&mut self, now: Instant) -> bool {
         while let Some(&oldest) = self.timestamps.front() {
-            if now.duration_since(oldest) >= self.window {
+            if now.duration_since(oldest) >= Self::WINDOW {
                 self.timestamps.pop_front();
             } else {
                 break;

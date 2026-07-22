@@ -19,9 +19,11 @@ Used as a submodule and local path dependency of the main [typerpg](http://192.1
 
 | Event | Payload | When |
 |-------|---------|------|
-| `input-action` | `{ action: "normal" \| "bad" \| "complete" }` | Any key press (classified) |
+| `input-action` | `{ action: "normal" \| "bad" \| "complete", timestampMs: number }` | Any classified key press **or** mouse click that passes the rate limiter |
 | `global-mousemove` | `{ x: f64, y: f64 }` | Mouse movement (physical pixels, throttled) |
 | `scale-change` | `i32` (+1 or -1) | Ctrl+Alt+Plus or Ctrl+Alt+Minus |
+
+`timestampMs` is the wall-clock Unix-epoch time captured **when the rate limiter admitted the event**, not when the renderer processes the IPC. The consumer must stamp its anti-cheat log from this value instead of `Date.now()`, since IPC delivery can lag and bunch up admits that were really evenly spaced.
 
 ### Action categories
 
@@ -68,7 +70,8 @@ pub struct InputGuardConfig {
     /// Keys that emit "complete". Default: Return, KpReturn, Dot, SemiColon.
     pub complete_keys: HashSet<String>,
 
-    /// Maximum key events accepted per second (rate limiter). Default: 15.
+    /// Maximum input-action events (key presses + mouse clicks combined)
+    /// accepted per trailing 1-second window. Default: 15.
     pub max_keys_per_second: u32,
 
     /// Minimum milliseconds between global-mousemove emissions. Default: 8.
@@ -84,10 +87,11 @@ Use `InputGuardConfig::default()` for the standard game configuration, or constr
 
 ```
 src/
-├── lib.rs          # Public API: re-exports InputGuardConfig and init()
-├── config.rs       # InputGuardConfig struct and Default implementation
-├── classifier.rs   # Key classification logic (Classified enum, classify fn)
-└── plugin.rs       # Tauri plugin: spawns rdev listener thread, emits events
+├── lib.rs           # Public API: re-exports InputGuardConfig and init()
+├── config.rs        # InputGuardConfig struct and Default implementation
+├── classifier.rs    # Key classification logic (Classified enum, classify fn)
+├── rate_limiter.rs  # SlidingWindowRateLimiter: true trailing-window input cap
+└── plugin.rs        # Tauri plugin: spawns rdev listener thread, emits events
 ```
 
 ### classifier.rs
@@ -105,8 +109,8 @@ Key names are normalised: `ControlLeft`/`ControlRight` → `"Control"`, `Alt`/`A
 
 - Spawns a background thread that runs `rdev::listen()` for the process lifetime.
 - Key-repeat suppression via a `HashSet` of currently-held keys (KeyDown/KeyUp tracking).
-- Sliding-window rate limiter: counts events in the current second; drops excess above `max_keys_per_second`.
-- Mouse clicks (`ButtonPress`) classify as `"bad"`.
+- True sliding-window rate limiter (`SlidingWindowRateLimiter`): caps `input-action` emissions at `max_keys_per_second` within *any* trailing 1-second span. Key presses and mouse clicks share one limiter budget.
+- Mouse clicks (`ButtonPress`) classify as `"bad"` and pass through the same rate limiter as keys (previously uncapped).
 
 ---
 
