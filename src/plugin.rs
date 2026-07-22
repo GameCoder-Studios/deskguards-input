@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use rdev::{listen, Event, EventType, Key};
@@ -15,8 +15,25 @@ use crate::{classifier, config::InputGuardConfig, rate_limiter::SlidingWindowRat
 // ── Tauri event payloads ──────────────────────────────────────────────────────
 
 #[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 struct InputActionPayload {
     action: String,
+    /// Wall-clock ms (Unix epoch) captured when the rate limiter admitted this
+    /// keystroke — NOT when the JS side happens to process the IPC event. The
+    /// renderer's battle-log recorder stamps its anti-cheat `in.t` field from
+    /// this value instead of its own `Date.now()`, since IPC delivery can lag
+    /// and bunch up admits that were really evenly spaced (see
+    /// docs/lessons-learned/rust-admit-time-vs-js-log-timestamp-clock-mismatch.md).
+    timestamp_ms: u64,
+}
+
+/// Wall-clock milliseconds since the Unix epoch — comparable to JS `Date.now()`
+/// on the same machine, unlike `Instant` (monotonic-only, no epoch meaning).
+fn wall_clock_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 #[derive(Serialize, Clone)]
@@ -33,7 +50,8 @@ struct MouseMovePayload {
 /// emits Tauri events. The thread runs for the lifetime of the process.
 ///
 /// # Emitted Tauri events
-/// - `input-action`      `{ action: "normal" | "bad" | "complete" }`
+/// - `input-action`      `{ action: "normal" | "bad" | "complete", timestampMs: u64 }` — `timestampMs` is the
+///   wall-clock admit time (Unix epoch ms), not IPC-delivery time
 /// - `global-mousemove`  `{ x: f64, y: f64 }` — throttled
 /// - `scale-change`      `i32` (+1 or -1) — Ctrl+Alt+±
 pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
@@ -100,9 +118,13 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
                             return;
                         }
 
+                        let timestamp_ms = wall_clock_now_ms();
+                        // TODO(debug-log): remove once the LOG_KPS_EXCEEDED clock-mismatch fix is
+                        // confirmed live — lets a retest see the admit timestamps are genuinely spaced.
+                        eprintln!("[typelords-input] emit input-action action={} timestamp_ms={}", action, timestamp_ms);
                         let _ = app.emit(
                             "input-action",
-                            InputActionPayload { action: action.to_owned() },
+                            InputActionPayload { action: action.to_owned(), timestamp_ms },
                         );
                     }
                     classifier::Classified::ScaleChange(delta) => {
@@ -128,7 +150,7 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
                 // Mouse clicks always resolve to "bad"; the button name is discarded.
                 let _ = app.emit(
                     "input-action",
-                    InputActionPayload { action: "bad".to_owned() },
+                    InputActionPayload { action: "bad".to_owned(), timestamp_ms: wall_clock_now_ms() },
                 );
             }
 
