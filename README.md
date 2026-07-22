@@ -126,6 +126,13 @@ cargo test
 
 The plugin has no binary target — it is a library crate consumed by the Tauri host application.
 
+### Manual rate-limit testing
+
+`tools/` holds PowerShell scripts (`click-spammer.ps1`, `key-spammer.ps1`) that inject
+synthetic clicks/keys through the same OS hooks the plugin listens on, to verify the
+`input-action` rate limiter caps combined input at `max_keys_per_second`. See
+[`tools/README.md`](tools/README.md).
+
 ---
 
 ## Notes
