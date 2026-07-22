@@ -19,11 +19,10 @@ use crate::{classifier, config::InputGuardConfig, rate_limiter::SlidingWindowRat
 struct InputActionPayload {
     action: String,
     /// Wall-clock ms (Unix epoch) captured when the rate limiter admitted this
-    /// keystroke — NOT when the JS side happens to process the IPC event. The
-    /// renderer's battle-log recorder stamps its anti-cheat `in.t` field from
-    /// this value instead of its own `Date.now()`, since IPC delivery can lag
-    /// and bunch up admits that were really evenly spaced (see
-    /// docs/lessons-learned/rust-admit-time-vs-js-log-timestamp-clock-mismatch.md).
+    /// keystroke — NOT when the consumer happens to process the IPC event. A
+    /// consumer that timestamps its own event log should stamp from this value
+    /// instead of its own clock, since IPC delivery can lag and bunch up admits
+    /// that were really evenly spaced.
     timestamp_ms: u64,
 }
 
@@ -119,9 +118,6 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
                         }
 
                         let timestamp_ms = wall_clock_now_ms();
-                        // TODO(debug-log): remove once the LOG_KPS_EXCEEDED clock-mismatch fix is
-                        // confirmed live — lets a retest see the admit timestamps are genuinely spaced.
-                        eprintln!("[typelords-input] emit input-action action={} timestamp_ms={}", action, timestamp_ms);
                         let _ = app.emit(
                             "input-action",
                             InputActionPayload { action: action.to_owned(), timestamp_ms },
@@ -151,9 +147,6 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
                 // Gated through the same rate limiter as key presses — otherwise
                 // clicks are a free, uncapped input-action source.
                 if !rate_limiter.allow(Instant::now()) {
-                    // TODO(debug-log): remove once the mouse-click rate-limit bypass fix
-                    // is confirmed live — a drop here proves clicks are now actually capped.
-                    eprintln!("[typelords-input] mouse click dropped by rate limiter");
                     return;
                 }
 
