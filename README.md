@@ -92,6 +92,20 @@ src/
 ├── classifier.rs    # Key classification logic (Classified enum, classify fn)
 ├── rate_limiter.rs  # SlidingWindowRateLimiter: true trailing-window input cap
 └── plugin.rs        # Tauri plugin: spawns rdev listener thread, emits events
+vendor_rdev/         # rdev 0.5.3, vendored for the Windows dead-key fix (below)
+```
+
+### vendor_rdev (dead keys)
+
+Stock rdev translates every key in the hook with a *consuming* `ToUnicodeEx` call, then
+replays the previous dead key on the next press with the **current** modifiers. The kernel
+dead-key buffer is shared with the foreground app, so a Shift dead key typed while Shift is
+released before the next key breaks system-wide (US-International `~` + `n` → "\`n",
+`"` + `u` → "ú"; LatAm AltGr+grave + space → " "). The vendored copy makes exactly one
+`ToUnicodeEx` call with `TUE_NOCONSUME` (`src/windows/keyboard.rs`). Regression tests:
+
+```bash
+cd vendor_rdev && cargo test --lib windows::keyboard
 ```
 
 ### classifier.rs

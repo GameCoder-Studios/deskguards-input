@@ -99,8 +99,6 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
                 // produced no character yet (name == None), the OS is buffering a dead key.
                 // Emit nothing now; the resolved character fires on the subsequent keypress.
                 if alt && event.name.is_none() {
-                    // TODO(debug-log): remove after the dead-key fix is confirmed.
-                    eprintln!("[typelords-input] dead-key combo buffered by OS — suppressing press");
                     return;
                 }
 
