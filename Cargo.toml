@@ -15,5 +15,9 @@ tauri = "2"
 rdev = { path = "vendor_rdev" }
 serde = { version = "1", features = ["derive"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The cursor poll in macos_access.rs; the same version vendor_rdev uses, so no new crate.
+core-graphics = "0.19"
+
 [dev-dependencies]
 serde_json = "1"

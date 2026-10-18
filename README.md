@@ -130,6 +130,9 @@ Upstream rdev's macOS backend had never been built here. Changes, all marked `ty
   `CGRequestListenEventAccess` (the system prompt, once), status `denied`, then a 2 s poll until
   granted, then `ok` and the hook starts. Granted per code signature: unsigned dev builds are
   re-prompted after rebuilds, and under `tauri dev` the grant goes to the launching terminal.
+- **Cursor without the tap.** While the status is not `ok`, a ~60 Hz poll of the cursor
+  (`CGEventCreate(NULL)` location, which needs no permission) emits `global-mousemove`, so the host's
+  click-through still follows the cursor. Only keys need Input Monitoring.
 - **Secure Event Input** (password fields, Terminal's Secure Keyboard Entry) cuts every tap off. A
   1 s `IsSecureEventInputEnabled` poll sets `secure-input`; on release it sets `ok` and the listener
   forgets held keys and modifiers, whose KeyUps were lost.

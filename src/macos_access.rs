@@ -6,12 +6,23 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Runtime};
+use core_graphics::event::CGEvent;
+use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::status::{self, InputStatus};
 
 const ACCESS_POLL: Duration = Duration::from_secs(2);
 const SECURE_INPUT_POLL: Duration = Duration::from_secs(1);
+/// ~60 Hz: the hover hit-test needs no more, and the poll runs only while the tap is out.
+const CURSOR_POLL_MIN: Duration = Duration::from_millis(16);
+
+#[derive(Serialize, Clone)]
+struct CursorPayload {
+    x: f64,
+    y: f64,
+}
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -41,6 +52,40 @@ pub fn wait_for_listen_access<R: Runtime>(app: &AppHandle<R>) {
         std::thread::sleep(ACCESS_POLL);
     }
     status::set(app, InputStatus::Ok);
+}
+
+/// While the tap delivers nothing (Input Monitoring denied, Secure Event Input on), polls the cursor and
+/// emits `global-mousemove` itself. Reading the cursor position needs no permission, and without it the
+/// overlay would never learn the cursor left an open window: it would stay non-click-through over the
+/// whole desktop, System Settings included. Keys still need the tap.
+pub fn spawn_cursor_poll<R: Runtime>(app: AppHandle<R>, throttle: Duration) {
+    let interval = throttle.max(CURSOR_POLL_MIN);
+    std::thread::spawn(move || {
+        let mut last: Option<(f64, f64)> = None;
+        loop {
+            std::thread::sleep(interval);
+            if status::current() == InputStatus::Ok {
+                last = None;
+                continue;
+            }
+            let Some(point) = cursor_location() else { continue };
+            if last.is_none() {
+                eprintln!("[typelords-input] tap unavailable: polling the cursor ({:?})", status::current());
+            }
+            if last == Some(point) {
+                continue;
+            }
+            last = Some(point);
+            let _ = app.emit("global-mousemove", CursorPayload { x: point.0, y: point.1 });
+        }
+    });
+}
+
+/// The cursor in global points, top-left origin, the same space as the tap's `MouseMoved`.
+fn cursor_location() -> Option<(f64, f64)> {
+    let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
+    let point = CGEvent::new(source).ok()?.location();
+    Some((point.x, point.y))
 }
 
 /// Watches Secure Event Input for the life of the process.

@@ -74,6 +74,7 @@ pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
 fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
     #[cfg(target_os = "macos")]
     {
+        crate::macos_access::spawn_cursor_poll(app.clone(), Duration::from_millis(config.mousemove_throttle_ms));
         crate::macos_access::wait_for_listen_access(&app);
         crate::macos_access::spawn_secure_input_watch(app.clone());
     }
