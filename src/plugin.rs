@@ -10,7 +10,12 @@ use tauri::{
     AppHandle, Emitter, Runtime,
 };
 
-use crate::{classifier, config::InputGuardConfig, rate_limiter::SlidingWindowRateLimiter};
+use crate::{
+    classifier,
+    config::InputGuardConfig,
+    rate_limiter::SlidingWindowRateLimiter,
+    status::{self, InputStatus},
+};
 
 // ── Tauri event payloads ──────────────────────────────────────────────────────
 
@@ -53,6 +58,7 @@ struct MouseMovePayload {
 ///   wall-clock admit time (Unix epoch ms), not IPC-delivery time
 /// - `global-mousemove`  `{ x: f64, y: f64 }` — throttled
 /// - `scale-change`      `i32` (+1 or -1) — Ctrl+Alt+±
+/// - `input-status`      `"ok" | "denied" | "secure-input" | "error"` — on change, see `status.rs`
 pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
     Builder::new("typelords-input")
         .setup(move |app, _api| {
@@ -66,6 +72,12 @@ pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
 // ── rdev listener ─────────────────────────────────────────────────────────────
 
 fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos_access::wait_for_listen_access(&app);
+        crate::macos_access::spawn_secure_input_watch(app.clone());
+    }
+    let status_app = app.clone();
     let throttle = Duration::from_millis(config.mousemove_throttle_ms);
 
     // All state is owned by this thread — rdev calls the callback sequentially.
@@ -79,6 +91,11 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
     let mut last_mouse: Option<Instant> = None;
 
     let callback = move |event: Event| {
+        if released_by_secure_input() {
+            held.clear();
+            ctrl = false;
+            alt = false;
+        }
         match event.event_type {
             // ── Key press ────────────────────────────────────────────────────
             EventType::KeyPress(key) => {
@@ -98,7 +115,9 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
                 // Suppress dead-key-combo presses: when AltGr is held and the keypress has
                 // produced no character yet (name == None), the OS is buffering a dead key.
                 // Emit nothing now; the resolved character fires on the subsequent keypress.
-                if alt && event.name.is_none() {
+                // Windows only: the macOS tap never translates keys (`name` is always None), so
+                // there Option+e then e counts as two presses.
+                if HAS_KEY_NAMES && alt && event.name.is_none() {
                     return;
                 }
 
@@ -172,5 +191,19 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
 
     if let Err(e) = listen(callback) {
         eprintln!("[typelords-input] rdev error: {:?}", e);
+        status::set(&status_app, InputStatus::Error);
     }
+}
+
+/// Whether rdev fills `Event::name` (the translated character). See the dead-key suppression.
+const HAS_KEY_NAMES: bool = cfg!(not(target_os = "macos"));
+
+#[cfg(target_os = "macos")]
+fn released_by_secure_input() -> bool {
+    crate::macos_access::RELEASE_HELD_KEYS.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn released_by_secure_input() -> bool {
+    false
 }

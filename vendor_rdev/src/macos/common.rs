@@ -89,14 +89,15 @@ pub type QCallback = unsafe extern "C" fn(
 pub unsafe fn convert(
     _type: CGEventType,
     cg_event: &CGEvent,
-    keyboard_state: &mut Keyboard,
+    _keyboard_state: &mut Keyboard,
 ) -> Option<Event> {
     let option_type = match _type {
         CGEventType::LeftMouseDown => Some(EventType::ButtonPress(Button::Left)),
         CGEventType::LeftMouseUp => Some(EventType::ButtonRelease(Button::Left)),
         CGEventType::RightMouseDown => Some(EventType::ButtonPress(Button::Right)),
         CGEventType::RightMouseUp => Some(EventType::ButtonRelease(Button::Right)),
-        CGEventType::MouseMoved => {
+        // typelords: a drag moves the cursor too, and the overlay's hover needs it.
+        CGEventType::MouseMoved | CGEventType::LeftMouseDragged | CGEventType::RightMouseDragged => {
             let point = cg_event.location();
             Some(EventType::MouseMove {
                 x: point.x,
@@ -133,15 +134,11 @@ pub unsafe fn convert(
         _ => None,
     };
     if let Some(event_type) = option_type {
-        let name = match event_type {
-            EventType::KeyPress(_) => {
-                let code =
-                    cg_event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u32;
-                let flags = cg_event.get_flags();
-                keyboard_state.create_string_for_key(code, flags)
-            }
-            _ => None,
-        };
+        // typelords: no character translation. `create_string_for_key` calls
+        // TISCopyCurrentKeyboardInputSource, which aborts the process when it runs off the main thread
+        // (rdev#146/#165), and the listener thread is not the main one. Nothing here needs the typed
+        // text, so the tap never reads it.
+        let name = None;
         return Some(Event {
             event_type,
             time: SystemTime::now(),

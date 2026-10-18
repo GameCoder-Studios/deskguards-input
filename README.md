@@ -20,8 +20,9 @@ Used as a submodule and local path dependency of the main [typerpg](http://192.1
 | Event | Payload | When |
 |-------|---------|------|
 | `input-action` | `{ action: "normal" \| "bad" \| "complete", timestampMs: number }` | Any classified key press **or** mouse click that passes the rate limiter |
-| `global-mousemove` | `{ x: f64, y: f64 }` | Mouse movement (physical pixels, throttled) |
+| `global-mousemove` | `{ x: f64, y: f64 }` | Mouse movement and drags, in the OS's global desktop units (Windows: physical px; macOS: points), throttled |
 | `scale-change` | `i32` (+1 or -1) | Ctrl+Alt+Plus or Ctrl+Alt+Minus |
+| `input-status` | `"ok" \| "denied" \| "secure-input" \| "error"` | On change. `denied`/`secure-input` are macOS only. Read the current value with `typelords_input::current_status()` (the first change can fire before the UI listens) |
 
 `timestampMs` is the wall-clock Unix-epoch time captured **when the rate limiter admitted the event**, not when the renderer processes the IPC. The consumer must stamp its anti-cheat log from this value instead of `Date.now()`, since IPC delivery can lag and bunch up admits that were really evenly spaced.
 
@@ -91,6 +92,8 @@ src/
 ├── config.rs        # InputGuardConfig struct and Default implementation
 ├── classifier.rs    # Key classification logic (Classified enum, classify fn)
 ├── rate_limiter.rs  # SlidingWindowRateLimiter: true trailing-window input cap
+├── status.rs        # InputStatus + `input-status` event; current_status()
+├── macos_access.rs  # macOS: Input Monitoring wait, Secure Event Input watch
 └── plugin.rs        # Tauri plugin: spawns rdev listener thread, emits events
 vendor_rdev/         # rdev 0.5.3, vendored for the Windows dead-key fix (below)
 ```
@@ -107,6 +110,29 @@ released before the next key breaks system-wide (US-International `~` + `n` → 
 ```bash
 cd vendor_rdev && cargo test --lib windows::keyboard
 ```
+
+### vendor_rdev (macOS)
+
+Upstream rdev's macOS backend had never been built here. Changes, all marked `typelords:`:
+
+- **No character translation** (`macos/common.rs` `convert`): `create_string_for_key` calls
+  `TISCopyCurrentKeyboardInputSource`, which aborts the process off the main thread (rdev#146/#165),
+  and the listener thread is not the main one. `Event::name` is always `None`, so the plugin's
+  AltGr dead-key suppression is Windows-only (`HAS_KEY_NAMES`): Option+e then e counts twice.
+- `LeftMouseDragged`/`RightMouseDragged` report as `MouseMove` (drags moved the cursor unseen).
+- The tap re-enables itself on `TapDisabledByTimeout`/`TapDisabledByUserInput` (`macos/listen.rs`).
+- Navigation and keypad keycodes (`macos/keycodes.rs`): forward Delete → `Delete` (`bad`), keypad
+  Enter → `KpReturn` (`complete`), Home/End/PageUp/PageDown/Help→`Insert`, `Kp0`-`Kp9` and operators.
+
+### macOS permissions (`macos_access.rs`)
+
+- **Input Monitoring.** Before `listen`, `CGPreflightListenEventAccess`; if missing,
+  `CGRequestListenEventAccess` (the system prompt, once), status `denied`, then a 2 s poll until
+  granted, then `ok` and the hook starts. Granted per code signature: unsigned dev builds are
+  re-prompted after rebuilds, and under `tauri dev` the grant goes to the launching terminal.
+- **Secure Event Input** (password fields, Terminal's Secure Keyboard Entry) cuts every tap off. A
+  1 s `IsSecureEventInputEnabled` poll sets `secure-input`; on release it sets `ok` and the listener
+  forgets held keys and modifiers, whose KeyUps were lost.
 
 ### classifier.rs
 
@@ -153,4 +179,4 @@ synthetic clicks/keys through the same OS hooks the plugin listens on, to verify
 
 - `rdev` on Windows requires no special permissions but may trigger antivirus warnings due to the global keyboard hook. This is expected behaviour for any overlay input capture.
 - The plugin thread runs for the entire process lifetime; there is no unregister/teardown API.
-- Mouse coordinates are **physical pixels** (rdev reports at the hardware level). The consumer must divide by `window.devicePixelRatio` when mapping to CSS layout coordinates.
+- Mouse coordinates are the OS's global desktop units: **physical pixels on Windows** (divide by `window.devicePixelRatio` for CSS px), **points on macOS** (`CGEvent.location`; already CSS px in a WKWebView). The host's `desktopUnits.ts` picks the ratio.
