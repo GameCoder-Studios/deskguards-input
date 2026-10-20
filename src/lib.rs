@@ -9,7 +9,7 @@ pub mod config;
 
 pub use config::InputGuardConfig;
 pub use plugin::init;
-pub use status::{current as current_status, InputStatus, INPUT_STATUS_EVENT};
+pub use status::{current as current_status, InputStatus};
 
 /// The host is ready for the access prompt (macOS: Input Monitoring). Until then a launch without access
 /// stays `NotAsked`, with no prompt. Elsewhere access needs no prompt and this does nothing.

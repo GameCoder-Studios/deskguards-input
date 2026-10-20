@@ -40,10 +40,13 @@ fn wall_clock_now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// The global cursor, from the tap or (macOS, tap unavailable) the cursor poll; one shape for both.
+pub(crate) const MOUSE_MOVE_EVENT: &str = "global-mousemove";
+
 #[derive(Serialize, Clone)]
-struct MouseMovePayload {
-    x: f64,
-    y: f64,
+pub(crate) struct MouseMovePayload {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
 }
 
 // ── Plugin entry point ────────────────────────────────────────────────────────
@@ -58,7 +61,7 @@ struct MouseMovePayload {
 ///   wall-clock admit time (Unix epoch ms), not IPC-delivery time
 /// - `global-mousemove`  `{ x: f64, y: f64 }` — throttled
 /// - `scale-change`      `i32` (+1 or -1) — Ctrl+Alt+±
-/// - `input-status`      `"ok" | "denied" | "secure-input" | "error"` — on change, see `status.rs`
+/// - `input-status`      `"ok" | "not-asked" | "denied" | "secure-input" | "error"` — on change, see `status.rs`
 pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
     Builder::new("typelords-input")
         .setup(move |app, _api| {
@@ -72,14 +75,14 @@ pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
 // ── rdev listener ─────────────────────────────────────────────────────────────
 
 fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
+    let throttle = Duration::from_millis(config.mousemove_throttle_ms);
     #[cfg(target_os = "macos")]
     {
-        crate::macos_access::spawn_cursor_poll(app.clone(), Duration::from_millis(config.mousemove_throttle_ms));
+        crate::macos_access::spawn_cursor_poll(app.clone(), throttle);
         crate::macos_access::wait_for_listen_access(&app);
         crate::macos_access::spawn_secure_input_watch(app.clone());
     }
     let status_app = app.clone();
-    let throttle = Duration::from_millis(config.mousemove_throttle_ms);
 
     // All state is owned by this thread — rdev calls the callback sequentially.
     let mut held: HashSet<String> = HashSet::new();
@@ -92,7 +95,7 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
     let mut last_mouse: Option<Instant> = None;
 
     let callback = move |event: Event| {
-        if released_by_secure_input() {
+        if status::take_release_held_keys() {
             held.clear();
             ctrl = false;
             alt = false;
@@ -182,7 +185,7 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
 
                 if should_emit {
                     last_mouse = Some(now);
-                    let _ = app.emit("global-mousemove", MouseMovePayload { x, y });
+                    let _ = app.emit(MOUSE_MOVE_EVENT, MouseMovePayload { x, y });
                 }
             }
 
@@ -199,12 +202,3 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
 /// Whether rdev fills `Event::name` (the translated character). See the dead-key suppression.
 const HAS_KEY_NAMES: bool = cfg!(not(target_os = "macos"));
 
-#[cfg(target_os = "macos")]
-fn released_by_secure_input() -> bool {
-    crate::macos_access::RELEASE_HELD_KEYS.swap(false, std::sync::atomic::Ordering::Relaxed)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn released_by_secure_input() -> bool {
-    false
-}

@@ -3,14 +3,14 @@
 //! Input Monitoring is granted per code signature, so an unsigned dev build is asked again after each
 //! rebuild, and under `tauri dev` the grant goes to the terminal that launched it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use core_graphics::event::CGEvent;
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
+
+use crate::plugin::{MouseMovePayload, MOUSE_MOVE_EVENT};
 
 use crate::status::{self, InputStatus};
 
@@ -19,11 +19,6 @@ const SECURE_INPUT_POLL: Duration = Duration::from_secs(1);
 /// ~60 Hz: the hover hit-test needs no more, and the poll runs only while the tap is out.
 const CURSOR_POLL_MIN: Duration = Duration::from_millis(16);
 
-#[derive(Serialize, Clone)]
-struct CursorPayload {
-    x: f64,
-    y: f64,
-}
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -36,9 +31,6 @@ extern "C" {
     fn IsSecureEventInputEnabled() -> bool;
 }
 
-/// Set when Secure Event Input ends: the KeyUps sent while it was on never reached the tap, so the
-/// listener must forget which keys and modifiers it thinks are held.
-pub static RELEASE_HELD_KEYS: AtomicBool = AtomicBool::new(false);
 
 /// Input Monitoring's own page in System Settings (macOS 12+ accepts the `Privacy_ListenEvent` anchor).
 const INPUT_MONITORING_SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
@@ -93,21 +85,24 @@ pub fn wait_for_listen_access<R: Runtime>(app: &AppHandle<R>) {
     status::set(app, InputStatus::Ok);
 }
 
-/// While the tap delivers nothing (Input Monitoring denied, Secure Event Input on), polls the cursor and
-/// emits `global-mousemove` itself. Reading the cursor position needs no permission, and without it the
-/// overlay would never learn the cursor left an open window: it would stay non-click-through over the
-/// whole desktop, System Settings included. Keys still need the tap.
+/// While the tap delivers no mouse moves (Input Monitoring not granted yet, or the tap failed), polls the
+/// cursor and emits `global-mousemove` itself. Reading the cursor position needs no permission, and
+/// without it the overlay would never learn the cursor left an open window: it would stay
+/// non-click-through over the whole desktop, System Settings included. Keys still need the tap. Not during
+/// Secure Event Input, which cuts keys only (the tap still reports the mouse). Sleeps while the hook works.
 pub fn spawn_cursor_poll<R: Runtime>(app: AppHandle<R>, throttle: Duration) {
     let interval = throttle.max(CURSOR_POLL_MIN);
     std::thread::spawn(move || {
+        let Ok(source) = CGEventSource::new(CGEventSourceStateID::CombinedSessionState) else { return };
         let mut last: Option<(f64, f64)> = None;
         loop {
-            std::thread::sleep(interval);
-            if status::current() == InputStatus::Ok {
+            if tap_reports_the_mouse(status::current()) {
                 last = None;
+                status::wait_while(tap_reports_the_mouse);
                 continue;
             }
-            let Some(point) = cursor_location() else { continue };
+            std::thread::sleep(interval);
+            let Some(point) = cursor_location(&source) else { continue };
             if last.is_none() {
                 eprintln!("[typelords-input] tap unavailable: polling the cursor ({:?})", status::current());
             }
@@ -115,15 +110,18 @@ pub fn spawn_cursor_poll<R: Runtime>(app: AppHandle<R>, throttle: Duration) {
                 continue;
             }
             last = Some(point);
-            let _ = app.emit("global-mousemove", CursorPayload { x: point.0, y: point.1 });
+            let _ = app.emit(MOUSE_MOVE_EVENT, MouseMovePayload { x: point.0, y: point.1 });
         }
     });
 }
 
+fn tap_reports_the_mouse(status: InputStatus) -> bool {
+    matches!(status, InputStatus::Ok | InputStatus::SecureInput)
+}
+
 /// The cursor in global points, top-left origin, the same space as the tap's `MouseMoved`.
-fn cursor_location() -> Option<(f64, f64)> {
-    let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
-    let point = CGEvent::new(source).ok()?.location();
+fn cursor_location(source: &CGEventSource) -> Option<(f64, f64)> {
+    let point = CGEvent::new(source.clone()).ok()?.location();
     Some((point.x, point.y))
 }
 
@@ -143,10 +141,8 @@ pub fn spawn_secure_input_watch<R: Runtime>(app: AppHandle<R>) {
 }
 
 fn on_secure_input_changed<R: Runtime>(app: &AppHandle<R>, secure: bool) {
-    if secure {
-        status::set(app, InputStatus::SecureInput);
-        return;
+    if !secure {
+        status::request_release_held_keys();
     }
-    RELEASE_HELD_KEYS.store(true, Ordering::Relaxed);
-    status::set(app, InputStatus::Ok);
+    status::set_secure_input(app, secure);
 }
