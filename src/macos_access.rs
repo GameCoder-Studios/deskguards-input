@@ -39,15 +39,28 @@ extern "C" {
 /// listener must forget which keys and modifiers it thinks are held.
 pub static RELEASE_HELD_KEYS: AtomicBool = AtomicBool::new(false);
 
-/// Blocks until Input Monitoring is granted. The first check shows the system prompt once; after
-/// that the status stays `Denied` and the poll waits for the player to flip the switch in System
-/// Settings. A grant usually takes effect without a relaunch, so the hook then starts by itself.
+/// Input Monitoring's own page in System Settings (macOS 12+ accepts the `Privacy_ListenEvent` anchor).
+const INPUT_MONITORING_SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
+
+/// Opens System Settings at Input Monitoring, where the player turns the game on.
+pub fn open_input_monitoring_settings() -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open").arg(INPUT_MONITORING_SETTINGS).status().map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err(format!("open exited with {status}")) }
+}
+
+/// Blocks until Input Monitoring is granted. The system prompt shows only ONCE per app identity (and an
+/// ad-hoc build is a new identity per build), so a launch that finds access missing also opens the
+/// Settings page itself: without it the player may see nothing at all to act on. After that the status
+/// stays `Denied` and the poll waits for the switch; the hook then starts by itself.
 pub fn wait_for_listen_access<R: Runtime>(app: &AppHandle<R>) {
     if unsafe { CGPreflightListenEventAccess() } {
         return;
     }
     unsafe { CGRequestListenEventAccess() };
     status::set(app, InputStatus::Denied);
+    if let Err(error) = open_input_monitoring_settings() {
+        eprintln!("[typelords-input] could not open Input Monitoring settings: {error}");
+    }
     while !unsafe { CGPreflightListenEventAccess() } {
         std::thread::sleep(ACCESS_POLL);
     }
