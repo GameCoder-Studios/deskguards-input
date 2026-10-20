@@ -3,12 +3,13 @@
 //! Input Monitoring is granted per code signature, so an unsigned dev build is asked again after each
 //! rebuild, and under `tauri dev` the grant goes to the terminal that launched it.
 
+use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use core_graphics::event::CGEvent;
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::plugin::{MouseMovePayload, MOUSE_MOVE_EVENT};
 
@@ -61,9 +62,8 @@ fn wait_until_requested() {
 
 /// Blocks until Input Monitoring is granted. Without it the status is `NotAsked` until the host calls
 /// `request_access`: granting needs a game restart, which must not land in the middle of the tutorial.
-/// Then the system prompt (shown only ONCE per app identity, and an ad-hoc build is a new identity per
-/// build) and the Settings page itself: without the page the player may see nothing to act on. After
-/// that the status stays `Denied` and the poll waits for the switch.
+/// Then the system prompt, which has its own "Open System Settings" button (the in-game notice offers the
+/// page too, for a player who dismissed it). After that the status stays `Denied` and the poll waits.
 pub fn wait_for_listen_access<R: Runtime>(app: &AppHandle<R>) {
     if unsafe { CGPreflightListenEventAccess() } {
         return;
@@ -74,15 +74,51 @@ pub fn wait_for_listen_access<R: Runtime>(app: &AppHandle<R>) {
         status::set(app, InputStatus::Ok);
         return;
     }
+    forget_grants_of_previous_builds(app);
     unsafe { CGRequestListenEventAccess() };
     status::set(app, InputStatus::Denied);
-    if let Err(error) = open_input_monitoring_settings() {
-        eprintln!("[typelords-input] could not open Input Monitoring settings: {error}");
-    }
     while !unsafe { CGPreflightListenEventAccess() } {
         std::thread::sleep(ACCESS_POLL);
     }
     status::set(app, InputStatus::Ok);
+}
+
+/// macOS keeps an ad-hoc build's grant under that build's code hash, and every build has a new one. After
+/// an update the old entry still shows as ON in System Settings but no longer applies, and macOS shows no
+/// prompt because the app is "already listed". So the first time a build asks, its stale entries are
+/// removed (`tccutil reset`, allowed for any app without privileges) and the prompt appears again. A
+/// build that already asked keeps its answer: a deliberate Deny is not asked again at every launch.
+fn forget_grants_of_previous_builds<R: Runtime>(app: &AppHandle<R>) {
+    let (Some(marker), Some(build)) = (asked_marker(app), build_identity()) else { return };
+    if !needs_reset(std::fs::read_to_string(&marker).ok().as_deref(), &build) {
+        return;
+    }
+    let bundle_id = &app.config().identifier;
+    match std::process::Command::new("/usr/bin/tccutil").args(["reset", "ListenEvent", bundle_id]).output() {
+        Ok(out) if out.status.success() => eprintln!("[typelords-input] cleared previous builds' Input Monitoring entries"),
+        Ok(out) => eprintln!("[typelords-input] tccutil reset failed: {}", String::from_utf8_lossy(&out.stderr).trim()),
+        Err(error) => eprintln!("[typelords-input] could not run tccutil: {error}"),
+    }
+    if let Some(dir) = marker.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&marker, &build);
+}
+
+/// Which build last asked for Input Monitoring, in the app's data dir.
+fn asked_marker<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|dir| dir.join("input-access-asked.txt"))
+}
+
+/// The running executable's size and modification time: changes with every build Steam installs.
+fn build_identity() -> Option<String> {
+    let metadata = std::env::current_exe().ok()?.metadata().ok()?;
+    let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    Some(format!("{}-{modified}", metadata.len()))
+}
+
+fn needs_reset(asked_by: Option<&str>, build: &str) -> bool {
+    asked_by.map(str::trim) != Some(build)
 }
 
 /// While the tap delivers no mouse moves (Input Monitoring not granted yet, or the tap failed), polls the
@@ -145,4 +181,16 @@ fn on_secure_input_changed<R: Runtime>(app: &AppHandle<R>, secure: bool) {
         status::request_release_held_keys();
     }
     status::set_secure_input(app, secure);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_reset;
+
+    #[test]
+    fn a_new_build_clears_old_grants_once() {
+        assert!(needs_reset(None, "93191680-1792527000"));
+        assert!(needs_reset(Some("93191680-1792000000"), "93191680-1792527000"));
+        assert!(!needs_reset(Some("93191680-1792527000\n"), "93191680-1792527000"));
+    }
 }
