@@ -13,6 +13,7 @@ use tauri::{
 use crate::{
     classifier,
     config::InputGuardConfig,
+    mouse_coalescer::MouseCoalescer,
     rate_limiter::SlidingWindowRateLimiter,
     status::{self, InputStatus},
 };
@@ -59,7 +60,8 @@ pub(crate) struct MouseMovePayload {
 /// # Emitted Tauri events
 /// - `input-action`      `{ action: "normal" | "bad" | "complete", timestampMs: u64 }` — `timestampMs` is the
 ///   wall-clock admit time (Unix epoch ms), not IPC-delivery time
-/// - `global-mousemove`  `{ x: f64, y: f64 }` — throttled
+/// - `global-mousemove`  `{ x: f64, y: f64 }` — at most one per `mousemove_throttle_ms`, the last position of a
+///   movement always delivered (`mouse_coalescer.rs`)
 /// - `scale-change`      `i32` (+1 or -1) — Ctrl+Alt+±
 /// - `input-status`      `"ok" | "not-asked" | "denied" | "secure-input" | "error"` — on change, see `status.rs`
 pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
@@ -91,8 +93,10 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
 
     let mut rate_limiter = SlidingWindowRateLimiter::new(config.max_keys_per_second);
 
-    // Mouse throttle: Option so the first event always fires.
-    let mut last_mouse: Option<Instant> = None;
+    let mouse_app = app.clone();
+    let mouse = MouseCoalescer::spawn(throttle, move |x, y| {
+        let _ = mouse_app.emit(MOUSE_MOVE_EVENT, MouseMovePayload { x, y });
+    });
 
     let callback = move |event: Event| {
         if status::take_release_held_keys() {
@@ -178,16 +182,7 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
             }
 
             // ── Mouse move ───────────────────────────────────────────────────
-            EventType::MouseMove { x, y } => {
-                let now = Instant::now();
-                let should_emit = last_mouse
-                    .map_or(true, |t| now.duration_since(t) >= throttle);
-
-                if should_emit {
-                    last_mouse = Some(now);
-                    let _ = app.emit(MOUSE_MOVE_EVENT, MouseMovePayload { x, y });
-                }
-            }
+            EventType::MouseMove { x, y } => mouse.push(x, y),
 
             _ => {}
         }

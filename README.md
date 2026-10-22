@@ -10,7 +10,7 @@ Used as a submodule and local path dependency of the main [typerpg](http://192.1
 
 - Installs a low-level OS input hook via [`rdev`](https://crates.io/crates/rdev) in a background thread.
 - Classifies each key press into one of three action categories.
-- Throttles mouse-move events before emitting them to avoid flooding the IPC bus.
+- Coalesces mouse-move events (at most one per `mousemove_throttle_ms`, the last position of a movement always delivered) to avoid flooding the IPC bus.
 - Supports a Ctrl+Alt+Plus/Minus zoom gesture for scaling the overlay.
 
 ---
@@ -75,7 +75,7 @@ pub struct InputGuardConfig {
     /// accepted per trailing 1-second window. Default: 15.
     pub max_keys_per_second: u32,
 
-    /// Minimum milliseconds between global-mousemove emissions. Default: 8.
+    /// Minimum milliseconds between global-mousemove emissions; the last position always arrives. Default: 8.
     pub mousemove_throttle_ms: u64,
 }
 ```

@@ -13,7 +13,10 @@ pub struct InputGuardConfig {
     pub complete_keys: HashSet<String>,
     /// Maximum input-action events emitted per second. Bursts above this are dropped.
     pub max_keys_per_second: u32,
-    /// Minimum milliseconds between global-mousemove emissions (IPC throttle).
+    /// Minimum milliseconds between global-mousemove emissions (IPC throttle). The last position of a movement
+    /// always arrives (trailing edge), so this only bounds the rate: every event is an IPC hop through the
+    /// webview and a hover pass on the host's main thread, for a cursor move anywhere on the desktop. A host
+    /// that draws at a known frame rate can set it to that rate's frame time (a faster hover is never seen).
     pub mousemove_throttle_ms: u64,
 }
 

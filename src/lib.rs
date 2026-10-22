@@ -1,4 +1,5 @@
 mod classifier;
+mod mouse_coalescer;
 mod plugin;
 mod rate_limiter;
 mod status;
