@@ -1,4 +1,7 @@
 mod classifier;
+#[cfg(windows)]
+mod gamepad;
+mod input_sink;
 mod mouse_coalescer;
 mod plugin;
 mod rate_limiter;
@@ -8,7 +11,7 @@ mod macos_access;
 
 pub mod config;
 
-pub use config::InputGuardConfig;
+pub use config::{GamepadConfig, InputGuardConfig};
 pub use plugin::init;
 pub use status::{current as current_status, InputStatus};
 
@@ -26,4 +29,13 @@ pub fn open_access_settings() -> Result<(), String> {
     return macos_access::open_input_monitoring_settings();
     #[cfg(not(target_os = "macos"))]
     Err("no input-access settings on this platform".to_string())
+}
+
+/// Gamepad presses on or off (the player's setting). Off until the host calls this: a pad is never opened
+/// before the host has read the saved choice. Windows only for now; elsewhere this does nothing.
+pub fn set_gamepad_enabled(enabled: bool) {
+    #[cfg(windows)]
+    gamepad::set_enabled(enabled);
+    #[cfg(not(windows))]
+    let _ = enabled;
 }

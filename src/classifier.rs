@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rdev::Key;
 
 use crate::config::InputGuardConfig;
@@ -42,11 +44,17 @@ pub fn classify(key: &Key, name: &str, config: &InputGuardConfig, ctrl: bool, al
         }
     }
 
-    if config.bad_keys.contains(name) {
-        Classified::InputAction("bad")
-    } else if config.complete_keys.contains(name) {
-        Classified::InputAction("complete")
+    Classified::InputAction(resolve_action(name, &config.bad_keys, &config.complete_keys))
+}
+
+/// The one precedence rule for keys and gamepad controls alike: `bad` wins over `complete`, anything unlisted is
+/// `normal`.
+pub fn resolve_action(name: &str, bad: &HashSet<String>, complete: &HashSet<String>) -> &'static str {
+    if bad.contains(name) {
+        "bad"
+    } else if complete.contains(name) {
+        "complete"
     } else {
-        Classified::InputAction("normal")
+        "normal"
     }
 }

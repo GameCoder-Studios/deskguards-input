@@ -100,13 +100,15 @@ mod tests {
         let coalescer = MouseCoalescer::spawn(INTERVAL, emit);
         let moves = 100;
         let every = Duration::from_millis(4);
+        let started = Instant::now();
         for step in 0..moves {
             coalescer.push(f64::from(step), 0.0);
             thread::sleep(every);
         }
+        // Measured, not `every * moves`: Windows rounds a 4 ms sleep up to its ~15.6 ms timer tick.
+        let spanned = started.elapsed() + INTERVAL;
         thread::sleep(SETTLE);
         let seen = seen.lock().unwrap();
-        let spanned = every * moves + INTERVAL;
         let cap = (spanned.as_millis() / INTERVAL.as_millis()) as usize + 1;
         assert!(seen.len() <= cap, "{} events over {:?}, cap {}", seen.len(), spanned, cap);
         assert_eq!(seen.last().map(|e| e.0), Some(f64::from(moves - 1)));

@@ -1,7 +1,4 @@
-use std::{
-    collections::HashSet,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rdev::{listen, Event, EventType, Key};
 use serde::Serialize;
@@ -13,33 +10,12 @@ use tauri::{
 use crate::{
     classifier,
     config::InputGuardConfig,
+    input_sink::{InputSink, InputSource},
     mouse_coalescer::MouseCoalescer,
-    rate_limiter::SlidingWindowRateLimiter,
     status::{self, InputStatus},
 };
 
-// ── Tauri event payloads ──────────────────────────────────────────────────────
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct InputActionPayload {
-    action: String,
-    /// Wall-clock ms (Unix epoch) captured when the rate limiter admitted this
-    /// keystroke — NOT when the consumer happens to process the IPC event. A
-    /// consumer that timestamps its own event log should stamp from this value
-    /// instead of its own clock, since IPC delivery can lag and bunch up admits
-    /// that were really evenly spaced.
-    timestamp_ms: u64,
-}
-
-/// Wall-clock milliseconds since the Unix epoch — comparable to JS `Date.now()`
-/// on the same machine, unlike `Instant` (monotonic-only, no epoch meaning).
-fn wall_clock_now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
+const INPUT_ACTION_EVENT: &str = "input-action";
 
 /// The global cursor, from the tap or (macOS, tap unavailable) the cursor poll; one shape for both.
 pub(crate) const MOUSE_MOVE_EVENT: &str = "global-mousemove";
@@ -55,11 +31,12 @@ pub(crate) struct MouseMovePayload {
 /// Initialise the typelords-input plugin with the given configuration.
 ///
 /// Spawns a background thread that installs rdev low-level input hooks and
-/// emits Tauri events. The thread runs for the lifetime of the process.
+/// emits Tauri events, and (Windows) the gamepad thread, idle until `set_gamepad_enabled(true)`.
+/// Both run for the lifetime of the process and share one rate limiter.
 ///
 /// # Emitted Tauri events
-/// - `input-action`      `{ action: "normal" | "bad" | "complete", timestampMs: u64 }` — `timestampMs` is the
-///   wall-clock admit time (Unix epoch ms), not IPC-delivery time
+/// - `input-action`      `{ action: "normal" | "bad" | "complete", source: "keyboard" | "mouse" | "gamepad",
+///   timestampMs: u64 }` — `timestampMs` is the wall-clock admit time (Unix epoch ms), not IPC-delivery time
 /// - `global-mousemove`  `{ x: f64, y: f64 }` — at most one per `mousemove_throttle_ms`, the last position of a
 ///   movement always delivered (`mouse_coalescer.rs`)
 /// - `scale-change`      `i32` (+1 or -1) — Ctrl+Alt+±
@@ -67,8 +44,14 @@ pub(crate) struct MouseMovePayload {
 pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
     Builder::new("typelords-input")
         .setup(move |app, _api| {
+            let emitter = app.clone();
+            let sink = Arc::new(InputSink::new(config.max_keys_per_second, move |payload| {
+                let _ = emitter.emit(INPUT_ACTION_EVENT, payload);
+            }));
+            #[cfg(windows)]
+            crate::gamepad::spawn(Arc::clone(&sink), config.gamepad.clone());
             let handle = app.clone();
-            std::thread::spawn(move || run_listener(handle, config));
+            std::thread::spawn(move || run_listener(handle, config, sink));
             Ok(())
         })
         .build()
@@ -76,7 +59,7 @@ pub fn init<R: Runtime>(config: InputGuardConfig) -> TauriPlugin<R> {
 
 // ── rdev listener ─────────────────────────────────────────────────────────────
 
-fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
+fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig, sink: Arc<InputSink>) {
     let throttle = Duration::from_millis(config.mousemove_throttle_ms);
     #[cfg(target_os = "macos")]
     {
@@ -90,8 +73,6 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
     let mut held: HashSet<String> = HashSet::new();
     let mut ctrl = false;
     let mut alt = false;
-
-    let mut rate_limiter = SlidingWindowRateLimiter::new(config.max_keys_per_second);
 
     let mouse_app = app.clone();
     let mouse = MouseCoalescer::spawn(throttle, move |x, y| {
@@ -138,15 +119,7 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
 
                 match classifier::classify(&key, &name, &config, ctrl, alt) {
                     classifier::Classified::InputAction(action) => {
-                        if !rate_limiter.allow(Instant::now()) {
-                            return;
-                        }
-
-                        let timestamp_ms = wall_clock_now_ms();
-                        let _ = app.emit(
-                            "input-action",
-                            InputActionPayload { action: action.to_owned(), timestamp_ms },
-                        );
+                        sink.submit(action, InputSource::Keyboard);
                     }
                     classifier::Classified::ScaleChange(delta) => {
                         let _ = app.emit("scale-change", delta);
@@ -171,14 +144,7 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig) {
                 // Mouse clicks always resolve to "bad"; the button name is discarded.
                 // Gated through the same rate limiter as key presses — otherwise
                 // clicks are a free, uncapped input-action source.
-                if !rate_limiter.allow(Instant::now()) {
-                    return;
-                }
-
-                let _ = app.emit(
-                    "input-action",
-                    InputActionPayload { action: "bad".to_owned(), timestamp_ms: wall_clock_now_ms() },
-                );
+                sink.submit("bad", InputSource::Mouse);
             }
 
             // ── Mouse move ───────────────────────────────────────────────────

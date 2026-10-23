@@ -1,6 +1,6 @@
 # typelords-input
 
-Tauri v2 plugin that provides **global keyboard and mouse input** for TypeLords. Classifies every keystroke into an action category before emitting it to the frontend — raw key names never cross the IPC boundary.
+Tauri v2 plugin that provides **global keyboard, mouse and gamepad input** for TypeLords. Classifies every keystroke and gamepad press into an action category before emitting it to the frontend — raw key and button names never cross the IPC boundary, and nothing is ever sent to a controller.
 
 Used as a submodule and local path dependency of the main [typerpg](http://192.168.100.19/typergp/typerpg) repository.
 
@@ -12,6 +12,7 @@ Used as a submodule and local path dependency of the main [typerpg](http://192.1
 - Classifies each key press into one of three action categories.
 - Coalesces mouse-move events (at most one per `mousemove_throttle_ms`, the last position of a movement always delivered) to avoid flooding the IPC bus.
 - Supports a Ctrl+Alt+Plus/Minus zoom gesture for scaling the overlay.
+- **Windows:** reads gamepads through [SDL3](https://www.libsdl.org/) (`sdl3-sys`, built from source and linked statically) on its own thread, also while another app is focused. Off until the host calls `set_gamepad_enabled(true)`; switching it off shuts SDL down and releases every pad. Read-only: no rumble, LEDs or report-mode changes, and SDL's HIDAPI drivers stay off (`GamepadConfig.use_hidapi`).
 
 ---
 
@@ -19,7 +20,7 @@ Used as a submodule and local path dependency of the main [typerpg](http://192.1
 
 | Event | Payload | When |
 |-------|---------|------|
-| `input-action` | `{ action: "normal" \| "bad" \| "complete", timestampMs: number }` | Any classified key press **or** mouse click that passes the rate limiter |
+| `input-action` | `{ action: "normal" \| "bad" \| "complete", source: "keyboard" \| "mouse" \| "gamepad", timestampMs: number }` | Any classified key press, mouse click **or** gamepad press that passes the shared rate limiter |
 | `global-mousemove` | `{ x: f64, y: f64 }` | Mouse movement and drags, in the OS's global desktop units (Windows: physical px; macOS: points), throttled |
 | `scale-change` | `i32` (+1 or -1) | Ctrl+Alt+Plus or Ctrl+Alt+Minus |
 | `input-status` | `"ok" \| "denied" \| "secure-input" \| "error"` | On change. `denied`/`secure-input` are macOS only. Read the current value with `typelords_input::current_status()` (the first change can fire before the UI listens) |
@@ -32,7 +33,9 @@ Used as a submodule and local path dependency of the main [typerpg](http://192.1
 |----------|---------|-------------|
 | `normal` | Regular alphanumeric keys | Standard attack |
 | `bad` | Backspace, Delete, arrow keys, mouse clicks | Penalises momentum |
-| `complete` | Enter, numpad Enter, `.`, `;` | Triggers super attack |
+| `complete` | Enter, numpad Enter, `.`, `;` | Triggers super attack when momentum is past the threshold; otherwise a standard attack |
+
+Gamepad defaults (`GamepadConfig`): the south face button (A / Cross, by position) and the right trigger are `complete`; every other button, the d-pad, the left trigger and each **stick direction change** (one of 4 directions entered, with hysteresis, at most one per stick every 300 ms) are `normal`; nothing is `bad`. A held button or trigger counts once. Devices SDL has no mapping for count their buttons and hat.
 
 ---
 
@@ -77,8 +80,14 @@ pub struct InputGuardConfig {
 
     /// Minimum milliseconds between global-mousemove emissions; the last position always arrives. Default: 8.
     pub mousemove_throttle_ms: u64,
+
+    /// Gamepad mapping and thresholds (Windows): complete/bad control sets, stick and trigger thresholds,
+    /// duplicate window (one pad seen twice), use_hidapi (default false), poll_interval_ms (default 8).
+    pub gamepad: GamepadConfig,
 }
 ```
+
+Gamepad input is switched with `typelords_input::set_gamepad_enabled(bool)` (a no-op off Windows). Building on Windows needs **CMake** and a C compiler (SDL3 is compiled from source); set `CMAKE=<path to cmake.exe>` if it is not on `PATH`.
 
 Use `InputGuardConfig::default()` for the standard game configuration, or construct it manually to override specific fields.
 
@@ -92,6 +101,8 @@ src/
 ├── config.rs        # InputGuardConfig struct and Default implementation
 ├── classifier.rs    # Key classification logic (Classified enum, classify fn)
 ├── rate_limiter.rs  # SlidingWindowRateLimiter: true trailing-window input cap
+├── input_sink.rs    # InputSink: the one input-action emitter, one limiter for every source
+├── gamepad/         # Windows: SDL3 thread (mod.rs), pure tracker (tracker.rs), control names (controls.rs), SDL layer (sdl_source.rs)
 ├── status.rs        # InputStatus + `input-status` event; current_status()
 ├── macos_access.rs  # macOS: Input Monitoring wait, Secure Event Input watch
 └── plugin.rs        # Tauri plugin: spawns rdev listener thread, emits events
@@ -168,6 +179,10 @@ cargo test
 ```
 
 The plugin has no binary target — it is a library crate consumed by the Tauri host application.
+
+### Gamepad probe
+
+`cargo run --example gamepad_probe` prints every press the plugin would count, with the pad, its Windows route and the action. Leave its console unfocused to check background delivery. Flags: `--no-hidapi`, `--no-wgi`, `--no-rawinput`, `--no-xinput`, `--for=<seconds>`, `--poll-ms=<ms>`.
 
 ### Manual rate-limit testing
 
