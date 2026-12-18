@@ -25,7 +25,7 @@ impl MouseCoalescer {
     pub(crate) fn spawn(interval: Duration, emit: impl Fn(f64, f64) + Send + 'static) -> Self {
         let (moves, received) = mpsc::channel();
         thread::Builder::new()
-            .name("typelords-mousemove".into())
+            .name("deskguards-mousemove".into())
             .spawn(move || run(&received, interval, emit))
             .expect("spawn the mouse-move coalescer");
         Self { moves }

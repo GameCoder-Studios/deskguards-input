@@ -25,7 +25,7 @@ const F7: CGKeyCode = 98;
 const F8: CGKeyCode = 100;
 const F9: CGKeyCode = 101;
 const FUNCTION: CGKeyCode = 63;
-// typelords: navigation and keypad keys, absent upstream, so Delete/arrows-style keys classify as
+// deskguards: navigation and keypad keys, absent upstream, so Delete/arrows-style keys classify as
 // `bad` and KpReturn as `complete` like on Windows. KP_DECIMAL → KpDelete and KP_CLEAR → NumLock
 // follow the Windows mapping of the same physical keys.
 const FORWARD_DELETE: CGKeyCode = 117;

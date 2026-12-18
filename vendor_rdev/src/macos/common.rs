@@ -96,7 +96,7 @@ pub unsafe fn convert(
         CGEventType::LeftMouseUp => Some(EventType::ButtonRelease(Button::Left)),
         CGEventType::RightMouseDown => Some(EventType::ButtonPress(Button::Right)),
         CGEventType::RightMouseUp => Some(EventType::ButtonRelease(Button::Right)),
-        // typelords: a drag moves the cursor too, and the overlay's hover needs it.
+        // deskguards: a drag moves the cursor too, and the overlay's hover needs it.
         CGEventType::MouseMoved | CGEventType::LeftMouseDragged | CGEventType::RightMouseDragged => {
             let point = cg_event.location();
             Some(EventType::MouseMove {
@@ -134,7 +134,7 @@ pub unsafe fn convert(
         _ => None,
     };
     if let Some(event_type) = option_type {
-        // typelords: no character translation. `create_string_for_key` calls
+        // deskguards: no character translation. `create_string_for_key` calls
         // TISCopyCurrentKeyboardInputSource, which aborts the process when it runs off the main thread
         // (rdev#146/#165), and the listener thread is not the main one. Nothing here needs the typed
         // text, so the tap never reads it.

@@ -7,7 +7,7 @@ use core_graphics::event::{CGEventTapLocation, CGEventType};
 use std::os::raw::c_void;
 
 static mut GLOBAL_CALLBACK: Option<Box<dyn FnMut(Event)>> = None;
-/// typelords: the tap, so the callback can switch it back on (see `raw_callback`).
+/// deskguards: the tap, so the callback can switch it back on (see `raw_callback`).
 static mut TAP: CFMachPortRef = std::ptr::null();
 
 #[link(name = "Cocoa", kind = "framework")]
@@ -19,7 +19,7 @@ unsafe extern "C" fn raw_callback(
     cg_event: CGEventRef,
     _user_info: *mut c_void,
 ) -> CGEventRef {
-    // typelords: macOS switches a tap off when a callback is slow or the user's input requires it
+    // deskguards: macOS switches a tap off when a callback is slow or the user's input requires it
     // (Secure Event Input). Upstream ignored these events, so the hook died silently.
     if matches!(_type, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput) {
         if !TAP.is_null() {

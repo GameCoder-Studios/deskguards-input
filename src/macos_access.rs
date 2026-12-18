@@ -95,9 +95,9 @@ fn forget_grants_of_previous_builds<R: Runtime>(app: &AppHandle<R>) {
     }
     let bundle_id = &app.config().identifier;
     match std::process::Command::new("/usr/bin/tccutil").args(["reset", "ListenEvent", bundle_id]).output() {
-        Ok(out) if out.status.success() => eprintln!("[typelords-input] cleared previous builds' Input Monitoring entries"),
-        Ok(out) => eprintln!("[typelords-input] tccutil reset failed: {}", String::from_utf8_lossy(&out.stderr).trim()),
-        Err(error) => eprintln!("[typelords-input] could not run tccutil: {error}"),
+        Ok(out) if out.status.success() => eprintln!("[deskguards-input] cleared previous builds' Input Monitoring entries"),
+        Ok(out) => eprintln!("[deskguards-input] tccutil reset failed: {}", String::from_utf8_lossy(&out.stderr).trim()),
+        Err(error) => eprintln!("[deskguards-input] could not run tccutil: {error}"),
     }
     if let Some(dir) = marker.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -140,7 +140,7 @@ pub fn spawn_cursor_poll<R: Runtime>(app: AppHandle<R>, throttle: Duration) {
             std::thread::sleep(interval);
             let Some(point) = cursor_location(&source) else { continue };
             if last.is_none() {
-                eprintln!("[typelords-input] tap unavailable: polling the cursor ({:?})", status::current());
+                eprintln!("[deskguards-input] tap unavailable: polling the cursor ({:?})", status::current());
             }
             if last == Some(point) {
                 continue;

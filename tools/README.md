@@ -34,8 +34,8 @@ The plugin prints one line per admitted event and one per dropped click (the
 
 Each script prints the send rate, then you count in the `tauri dev` stderr:
 
-- `[typelords-input] emit input-action ...` — **accepted**
-- `[typelords-input] mouse click dropped by rate limiter` — **blocked** (clicks only)
+- `[deskguards-input] emit input-action ...` — **accepted**
+- `[deskguards-input] mouse click dropped by rate limiter` — **blocked** (clicks only)
 
 **Expected with the fix:** flat-out input caps accepted events near
 `max_keys_per_second` (default 15) per second. A pre-fix build accepts everything.

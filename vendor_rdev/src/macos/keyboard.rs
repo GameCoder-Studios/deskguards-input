@@ -1,4 +1,4 @@
-// typelords: translation is no longer called (see `common.rs` `convert`), so most of this is unused.
+// deskguards: translation is no longer called (see `common.rs` `convert`), so most of this is unused.
 #![allow(dead_code)]
 #![allow(clippy::upper_case_acronyms)]
 use crate::macos::keycodes::code_from_key;

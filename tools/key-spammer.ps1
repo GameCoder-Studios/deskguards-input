@@ -1,7 +1,7 @@
 # key-spammer.ps1 — fire synthetic key presses to test the input-action rate limiter.
 #
 # Injected keystrokes go through the same WH_KEYBOARD_LL hook rdev listens on,
-# so the typelords-input plugin treats them as real key presses.
+# so the Desk Guards input plugin treats them as real key presses.
 #
 # Each "punch" is a full KEYDOWN + KEYUP pair. This matters: the plugin suppresses
 # key-repeat by tracking held keys, so a KEYDOWN without a matching KEYUP would only
@@ -55,5 +55,5 @@ $rate = if ($seconds -gt 0) { [math]::Round($Presses / $seconds, 1) } else { "in
 Write-Host ""
 Write-Host "Sent $Presses presses in ${seconds}s (~$rate presses/s)."
 Write-Host "Now check the plugin's stderr:"
-Write-Host "  accepted -> lines '[typelords-input] emit input-action ...'"
+Write-Host "  accepted -> lines '[deskguards-input] emit input-action ...'"
 Write-Host "  (keys share ONE budget with mouse clicks; accepted caps near max_keys_per_second, default 15/s)"

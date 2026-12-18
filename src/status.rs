@@ -84,7 +84,7 @@ fn store<R: Runtime>(app: &AppHandle<R>, stored: &mut InputStatus, status: Input
     }
     *stored = status;
     CHANGED.notify_all();
-    eprintln!("[typelords-input] status: {status:?}");
+    eprintln!("[deskguards-input] status: {status:?}");
     let _ = app.emit(INPUT_STATUS_EVENT, status);
 }
 

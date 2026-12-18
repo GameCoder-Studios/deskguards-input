@@ -28,7 +28,7 @@ pub(crate) struct MouseMovePayload {
 
 // ── Plugin entry point ────────────────────────────────────────────────────────
 
-/// Initialise the typelords-input plugin with the given configuration.
+/// Initialise the Desk Guards input plugin with the given configuration.
 ///
 /// Spawns a background thread that installs rdev low-level input hooks and
 /// emits Tauri events, and (Windows) the gamepad thread, idle until `set_gamepad_enabled(true)`.
@@ -155,7 +155,7 @@ fn run_listener<R: Runtime>(app: AppHandle<R>, config: InputGuardConfig, sink: A
     };
 
     if let Err(e) = listen(callback) {
-        eprintln!("[typelords-input] rdev error: {:?}", e);
+        eprintln!("[deskguards-input] rdev error: {:?}", e);
         status::set(&status_app, InputStatus::Error);
     }
 }

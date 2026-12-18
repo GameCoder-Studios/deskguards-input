@@ -48,12 +48,12 @@ fn wait_for(wanted: bool) {
 
 /// Starts the gamepad thread for the process lifetime. It idles on the switch while gamepad input is off.
 pub(crate) fn spawn(sink: Arc<InputSink>, config: GamepadConfig) {
-    let spawned = std::thread::Builder::new().name("typelords-gamepad".to_owned()).spawn(move || loop {
+    let spawned = std::thread::Builder::new().name("deskguards-gamepad".to_owned()).spawn(move || loop {
         wait_for(/*wanted=*/true);
         run_session(&sink, &config);
     });
     if let Err(error) = spawned {
-        eprintln!("[typelords-input] gamepad thread did not start: {error}");
+        eprintln!("[deskguards-input] gamepad thread did not start: {error}");
     }
 }
 
@@ -62,12 +62,12 @@ fn run_session(sink: &InputSink, config: &GamepadConfig) {
     let mut session = match SdlSession::open(config) {
         Ok(session) => session,
         Err(error) => {
-            eprintln!("[typelords-input] gamepad input unavailable: {error}");
+            eprintln!("[deskguards-input] gamepad input unavailable: {error}");
             wait_for(/*wanted=*/false);
             return;
         }
     };
-    eprintln!("[typelords-input] gamepad input on");
+    eprintln!("[deskguards-input] gamepad input on");
     let mut tracker = Tracker::new(config);
     let poll = Duration::from_millis(config.poll_interval_ms);
     while is_enabled() {
@@ -77,5 +77,5 @@ fn run_session(sink: &InputSink, config: &GamepadConfig) {
         });
         std::thread::sleep(poll);
     }
-    eprintln!("[typelords-input] gamepad input off");
+    eprintln!("[deskguards-input] gamepad input off");
 }

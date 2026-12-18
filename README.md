@@ -1,8 +1,8 @@
-# typelords-input
+# deskguards-input
 
-Tauri v2 plugin that provides **global keyboard, mouse and gamepad input** for TypeLords. Classifies every keystroke and gamepad press into an action category before emitting it to the frontend — raw key and button names never cross the IPC boundary, and nothing is ever sent to a controller.
+Tauri v2 plugin that provides **global keyboard, mouse and gamepad input** for Desk Guards. Classifies every keystroke and gamepad press into an action category before emitting it to the frontend — raw key and button names never cross the IPC boundary, and nothing is ever sent to a controller.
 
-Used as a submodule and local path dependency of the main [typerpg](http://192.168.100.19/typergp/typerpg) repository.
+The game uses it as a local path dependency. The Rust crate is still named `typelords-input` (`typelords_input` in code), from the game's working title.
 
 ---
 
@@ -124,7 +124,7 @@ cd vendor_rdev && cargo test --lib windows::keyboard
 
 ### vendor_rdev (macOS)
 
-Upstream rdev's macOS backend had never been built here. Changes, all marked `typelords:`:
+Upstream rdev's macOS backend had never been built here. Changes, all marked `deskguards:`:
 
 - **No character translation** (`macos/common.rs` `convert`): `create_string_for_key` calls
   `TISCopyCurrentKeyboardInputSource`, which aborts the process off the main thread (rdev#146/#165),

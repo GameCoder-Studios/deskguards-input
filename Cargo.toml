@@ -2,7 +2,7 @@
 name = "typelords-input"
 version = "0.1.0"
 edition = "2021"
-description = "TypeLords global input classification Tauri plugin. Classifies keystrokes and gamepad presses into InputAction categories (normal/bad/complete) without transmitting raw key or button names across the IPC boundary."
+description = "Desk Guards global input classification Tauri plugin. Classifies keystrokes and gamepad presses into InputAction categories (normal/bad/complete) without transmitting raw key or button names across the IPC boundary."
 license = "MIT"
 repository = "TBD"
 

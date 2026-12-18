@@ -98,13 +98,13 @@ impl SdlSession {
         }
         let pad = unsafe { SDL_OpenGamepad(id) };
         if pad.is_null() {
-            eprintln!("[typelords-input] gamepad {} could not open: {}", id.0, text(SDL_GetError()));
+            eprintln!("[deskguards-input] gamepad {} could not open: {}", id.0, text(SDL_GetError()));
             return None;
         }
         let kind = text(unsafe { SDL_GetGamepadStringForType(SDL_GetGamepadType(pad)) });
         let (vendor, product) = unsafe { (SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad)) };
         let path = text(unsafe { SDL_GetGamepadPath(pad) });
-        eprintln!("[typelords-input] gamepad {} connected: {kind} {vendor:04x}:{product:04x} via {path}", id.0);
+        eprintln!("[deskguards-input] gamepad {} connected: {kind} {vendor:04x}:{product:04x} via {path}", id.0);
         self.gamepads.insert(id.0, pad);
         None
     }
@@ -118,7 +118,7 @@ impl SdlSession {
         if joystick.is_null() {
             return None;
         }
-        eprintln!("[typelords-input] joystick {} connected (no gamepad mapping): {}", id.0, text(unsafe { SDL_GetJoystickName(joystick) }));
+        eprintln!("[deskguards-input] joystick {} connected (no gamepad mapping): {}", id.0, text(unsafe { SDL_GetJoystickName(joystick) }));
         self.joysticks.insert(id.0, joystick);
         None
     }
@@ -130,7 +130,7 @@ impl SdlSession {
         if gamepad.is_none() && joystick.is_none() {
             return None;
         }
-        eprintln!("[typelords-input] gamepad {} disconnected", id.0);
+        eprintln!("[deskguards-input] gamepad {} disconnected", id.0);
         Some(PadEvent::Removed { pad: id.0 })
     }
 }

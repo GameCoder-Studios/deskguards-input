@@ -15,7 +15,7 @@ const VK_CAPITAL_: usize = VK_CAPITAL as usize;
 const VK_LSHIFT_: usize = VK_LSHIFT as usize;
 const VK_RSHIFT_: usize = VK_RSHIFT as usize;
 const HIGHBIT: u8 = 0x80;
-// TypeLords patch: `ToUnicodeEx` flag (Windows 10 1607+) that leaves the kernel's
+// Desk Guards patch: `ToUnicodeEx` flag (Windows 10 1607+) that leaves the kernel's
 // pending-dead-key buffer untouched. See `translate_with_layout`.
 const TUE_NOCONSUME: UINT = 0x4;
 
@@ -73,7 +73,7 @@ impl Keyboard {
         self.translate_with_layout(code, scan_code, layout)
     }
 
-    /// TypeLords patch: exactly ONE `ToUnicodeEx` call per key, always with
+    /// Desk Guards patch: exactly ONE `ToUnicodeEx` call per key, always with
     /// `TUE_NOCONSUME`, and `None` for a dead key (`len == -1`).
     ///
     /// The kernel keeps one pending-dead-key buffer per layout, shared with the foreground
